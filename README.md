@@ -69,7 +69,7 @@ nb plugin install nonebot-plugin-what2listen
 以下是机器人 `.env` 中可选的默认配置。群内设置优先，按机器人账号和群号隔离。
 
 ```dotenv
-WHAT2LISTEN_PATH=./data/what2listen
+# WHAT2LISTEN_PATH=./data/what2listen
 WHAT2LISTEN_ENABLED=true
 WHAT2LISTEN_ALLOW_GROUP_ADMIN=true
 WHAT2LISTEN_ONLINE=true
@@ -85,6 +85,7 @@ WHAT2LISTEN_DAILY_HOUR=20
 - `WHAT2LISTEN_DAILY_HOUR` 取 0 至 23。设定时间后仍需在目标群开启每日推荐。
 - `WHAT2LISTEN_ONLINE=false` 可关闭在线搜歌。开启时只向音乐平台提交搜索关键词和查询参数。查看推荐榜时通过 OneBot 查询群名片。
 - **SnowLuma 用户**如果遇到“发送者版本过低”或歌曲编号无法解析，可开启 `WHAT2LISTEN_SNOWLUMA_SHARE=true`。此时插件会向 SnowLuma 默认使用的第三方卡片服务 `ss.xingzhige.com` 提交平台名、歌名、歌手及平台链接，生成可点击的歌曲分享卡片，点击后跳转到音乐平台。群内没有播放按钮。服务超时、返回内容无效或链接不一致时改发文字链接。此选项默认关闭，关闭 `WHAT2LISTEN_MUSIC_CARD` 后也不会请求卡片服务。
+- 从 0.2.1 起，新安装默认使用 `nonebot-plugin-localstore` 的插件数据目录。若旧版默认路径 `./data/what2listen/playlist.db` 已有数据库，升级会继续使用，无需搬迁。显式配置的 `WHAT2LISTEN_PATH` 优先级最高。旧歌单 `music.json` 应与数据库放在同一目录。
 - 数据目录中的 `playlist.db` 保存机器人、群和添加者标识及歌曲信息。请勿将该目录上传到公开仓库。
 - 迁移 HyperBot 时，将旧版 `what2listen/music.json` 复制到数据目录，在目标群执行 `/导入旧歌单`。旧版共用一张歌单，导入前请核对内容。重复执行会跳过已存在的歌曲，旧歌不计入个人排行。插件不会修改原文件。
 
@@ -95,6 +96,7 @@ WHAT2LISTEN_DAILY_HOUR=20
 | Python | `>=3.10,<4` |
 | NoneBot2 | `>=2.5,<3`，Python 3.10 使用 2.5.x |
 | nonebot-adapter-onebot | `>=2.4.6,<3`，仅 OneBot V11 |
+| nonebot-plugin-localstore | `>=0.7.4,<1` |
 | Pydantic | `>=2,<3` |
 | Pillow | `>=10` |
 | HTTPX | `>=0.27,<1` |

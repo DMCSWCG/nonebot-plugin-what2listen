@@ -333,3 +333,20 @@ async def test_invalid_share_falls_back(content, monkeypatch):
     send = AsyncMock()
     await plugin.deliver(send, song)
     send.assert_awaited_once_with(MessageSegment.text(song.recommendation()))
+
+
+async def test_storage_paths(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    local = tmp_path / "localstore" / "playlist.db"
+    monkeypatch.setattr(
+        plugin.localstore, "get_plugin_data_file", lambda name: local.parent / name
+    )
+    assert plugin.database_path(plugin.Config()) == local
+    previous = tmp_path / "data/what2listen/playlist.db"
+    previous.parent.mkdir(parents=True)
+    previous.touch()
+    assert plugin.database_path(plugin.Config()).resolve() == previous
+    assert (
+        plugin.database_path(plugin.Config(what2listen_path=tmp_path))
+        == tmp_path / "playlist.db"
+    )

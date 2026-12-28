@@ -5,7 +5,9 @@ import pytest
 from nonebot.adapters.onebot.v11 import Adapter, Bot, GroupMessageEvent, Message
 from nonebot.message import handle_event
 
-nonebot.init(superusers={"42"}, command_start={"/"}, log_level="ERROR")
+nonebot.init(
+    localstore_use_cwd=True, superusers={"42"}, command_start={"/"}, log_level="ERROR"
+)
 nonebot.get_driver().register_adapter(Adapter)
 assert nonebot.load_plugin("nonebot_plugin_what2listen") is not None
 

@@ -10,7 +10,7 @@ from time import monotonic
 from typing import Annotated
 
 import httpx
-from nonebot import get_bots, get_driver, get_plugin_config, logger, on_command
+from nonebot import get_bots, get_driver, get_plugin_config, logger, on_command, require
 from nonebot.adapters.onebot.v11 import (
     GROUP,
     Bot,
@@ -29,9 +29,12 @@ from .share import share_card
 from .songs import Song, search
 from .store import Store
 
+require("nonebot_plugin_localstore")
+import nonebot_plugin_localstore as localstore
+
 
 class Config(BaseModel):
-    what2listen_path: Path = Path("data/what2listen")
+    what2listen_path: Path | None = None
     what2listen_enabled: bool = True
     what2listen_allow_group_admin: bool = True
     what2listen_online: bool = True
@@ -61,9 +64,19 @@ __plugin_meta__ = PluginMetadata(
     config=Config,
 )
 
+
+def database_path(config: Config) -> Path:
+    if config.what2listen_path is not None:
+        return config.what2listen_path / "playlist.db"
+    previous = Path("data/what2listen/playlist.db")
+    if previous.is_file():
+        return previous
+    return localstore.get_plugin_data_file("playlist.db")
+
+
 config = get_plugin_config(Config)
 store = Store(
-    config.what2listen_path / "playlist.db",
+    database_path(config),
     config.what2listen_enabled,
     config.what2listen_allow_group_admin,
 )
@@ -150,7 +163,7 @@ def change(db, cmd, arg, scope, user, root, admin):
         if not root:
             return "仅超级用户能导入旧歌单"
         try:
-            return store.import_file(db, scope, config.what2listen_path / "music.json")
+            return store.import_file(db, scope, store.path.with_name("music.json"))
         except (KeyError, ValueError, AttributeError, TypeError):
             return "旧歌单格式不正确，未导入"
     if isinstance(arg, Song):
