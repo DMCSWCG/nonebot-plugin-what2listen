@@ -1,16 +1,21 @@
 """SQLite operations run off the event loop, one transaction per command."""
 
 import json
+import random
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from .discovery import DISCOVERY
 from .display import SongList
 from .songs import Song
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
  scope TEXT PRIMARY KEY, enabled INTEGER, admins INTEGER, daily INTEGER DEFAULT 0, sent TEXT
+);
+CREATE TABLE IF NOT EXISTS thresholds (
+ scope TEXT PRIMARY KEY, value INTEGER NOT NULL CHECK(value >= 0)
 );
 CREATE TABLE IF NOT EXISTS songs (
  id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, owner TEXT NOT NULL,
@@ -23,10 +28,11 @@ FIELDS = "name,artist,source,sid,mid"
 
 
 class Store:
-    def __init__(self, path: Path, enabled=True, admins=True):
+    def __init__(self, path: Path, enabled=True, admins=True, threshold=20):
         self.path = path
         self.enabled = enabled
         self.admins = admins
+        self.threshold = threshold
 
     def run(self, method, *args):
         self.path.parent.mkdir(exist_ok=True, parents=True)
@@ -79,8 +85,42 @@ class Store:
         db.execute("DELETE FROM songs WHERE scope=? AND id=?", (scope, number))
         return f"已删除《{row[1]}》"
 
+    def get_threshold(self, db, scope):
+        row = db.execute(
+            "SELECT value FROM thresholds WHERE scope=?", (scope,)
+        ).fetchone()
+        return row[0] if row else self.threshold
+
     @staticmethod
-    def pick(db, scope):
+    def set_threshold(db, scope, value):
+        if value is None:
+            db.execute("DELETE FROM thresholds WHERE scope=?", (scope,))
+        else:
+            db.execute("INSERT OR REPLACE INTO thresholds VALUES(?,?)", (scope, value))
+
+    def pick(self, db, scope):
+        threshold = self.get_threshold(db, scope)
+        if threshold:
+            count = db.execute(
+                "SELECT COUNT(*) FROM songs WHERE scope=?", (scope,)
+            ).fetchone()[0]
+            # One slot per group song. All remaining slots share the discovery pool.
+            if count < threshold and random.randrange(threshold) >= count:
+                rows = db.execute(
+                    "SELECT source,sid,name,artist FROM songs WHERE scope=?", (scope,)
+                )
+                ids, titles = set(), set()
+                for source, sid, name, artist in rows:
+                    ids.add((source, sid))
+                    titles.add((name.casefold(), artist.casefold()))
+                candidates = [
+                    song
+                    for song in DISCOVERY
+                    if (song.source, song.sid) not in ids
+                    and (song.name.casefold(), song.artist.casefold()) not in titles
+                ]
+                if candidates:
+                    return random.choice(candidates)
         row = db.execute(
             f"SELECT {FIELDS} FROM songs WHERE scope=? ORDER BY RANDOM() LIMIT 1",
             (scope,),

@@ -1,0 +1,36 @@
+"""Public QQ Music metadata for recommendations. No audio or user data."""
+
+from .songs import Song
+
+DISCOVERY = (
+    Song("晴天", "周杰伦", "qq", "97773", "0039MnYb0qxYhV"),
+    Song("稻香", "周杰伦", "qq", "449205", "003aAYrm3GE0Ac"),
+    Song("七里香", "周杰伦", "qq", "102065756", "004Z8Ihr0JIu5s"),
+    Song("江南", "林俊杰", "qq", "9063002", "004TXEXY2G2c7C"),
+    Song("倔强", "五月天", "qq", "4932451", "004HyLC74RYiBC"),
+    Song("小幸运", "田馥甄", "qq", "104838718", "001zgoLn3UZwoX"),
+    Song("海阔天空", "BEYOND", "qq", "4835784", "001yS0N33yPm1B"),
+    Song("平凡之路", "朴树", "qq", "7072290", "000T1Ws32MWrUj"),
+    Song("遇见", "孙燕姿", "qq", "8145", "001xJbdb2MBaaz"),
+    Song("旅行的意义", "陈绮贞", "qq", "466727", "000BVOc63EthVV"),
+    Song("红豆", "王菲", "qq", "1255742", "0011nEwm2XPayS"),
+    Song("夜空中最亮的星", "逃跑计划", "qq", "5408217", "001NmPTG1fVsUw"),
+    Song("一路生花", "温奕心", "qq", "294095266", "004AxmlM3YihD2"),
+    Song("光年之外", "G.E.M.邓紫棋", "qq", "200255722", "002E3MtF0IAMMY"),
+    Song("大鱼", "周深", "qq", "106484214", "004OQ5Mt0EmEzv"),
+    Song("飞云之下", "韩红/林俊杰", "qq", "213773480", "000fVqPH1RjwS3"),
+    Song("有何不可", "许嵩", "qq", "102296985", "002mZevo3wHvsc"),
+    Song("追梦赤子心", "GALA", "qq", "106682208", "001xfzdv4HP1ri"),
+    Song("橄榄树", "齐豫", "qq", "4836775", "002p1mCy2UJOi1"),
+    Song("南山南", "马頔", "qq", "101804789", "001abixR3f8L59"),
+    Song("暖暖", "梁静茹", "qq", "169763", "003Sn9Rg4N3oNq"),
+    Song("童话", "光良", "qq", "4830267", "004aupsp1RFXAN"),
+    Song("后来", "刘若英", "qq", "4830150", "000XeLXA3X8CTH"),
+    Song("十年", "陈奕迅", "qq", "4830342", "001OyHbk2MSIi4"),
+    Song("不说再见", "好妹妹乐队", "qq", "105460886", "0000xYPh1yUoyt"),
+    Song("倒带", "蔡依林", "qq", "4830648", "004IM0wx49gYJq"),
+    Song("星辰大海", "黄霄雲", "qq", "293695482", "002LNOds0rYvpK"),
+    Song("突然好想你", "五月天", "qq", "447807", "002M8hNI2QgtRY"),
+    Song("喜欢你", "G.E.M.邓紫棋", "qq", "7168586", "002G0sJY2wThyx"),
+    Song("如愿", "王菲", "qq", "326584182", "001ufyHx10iWpg"),
+)

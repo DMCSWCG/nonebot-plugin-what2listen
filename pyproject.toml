@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nonebot-plugin-what2listen"
-version = "0.2.1"
+version = "0.3.0"
 authors = [{name = "DMCSWCG"}]
 description = "NoneBot2 今天听什么，群友共建歌单，随机推荐 QQ 音乐和网易云音乐歌曲。"
 readme = "README.md"

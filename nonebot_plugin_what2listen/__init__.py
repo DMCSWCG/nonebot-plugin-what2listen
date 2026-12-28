@@ -42,6 +42,7 @@ class Config(BaseModel):
     what2listen_font: Path | None = None
     what2listen_music_card: bool = True
     what2listen_snowluma_share: bool = False
+    what2listen_threshold: int = Field(20, ge=0)
     what2listen_daily_hour: int = Field(20, ge=0, le=23)
 
 
@@ -51,6 +52,7 @@ HELP = """今天听什么 🎧
 今天听什么 · 本群歌单 [页码] · 我的推荐
 删除歌曲 编号 · 推荐榜 · 导出歌单 [页码]
 歌单设置 · 每日推荐 开启/关闭
+补歌阈值 [首数/默认] · 0 关闭随机补歌
 歌单管理权限 开启/关闭（仅超级用户）
 请使用机器人的命令前缀。"""
 
@@ -79,6 +81,7 @@ store = Store(
     database_path(config),
     config.what2listen_enabled,
     config.what2listen_allow_group_admin,
+    config.what2listen_threshold,
 )
 pending: dict[tuple[str, str], tuple[float, list[Song]]] = {}
 SETTINGS = {"歌单设置": "enabled", "歌单管理权限": "admins", "每日推荐": "daily"}
@@ -96,6 +99,7 @@ commands = {
     *PICK,
     *PAGES,
     *SETTINGS,
+    "补歌阈值",
     *RANK,
     "添加歌曲",
     "选歌",
@@ -123,6 +127,17 @@ def status(enabled, admins, daily):
 def change(db, cmd, arg, scope, user, root, admin):
     enabled, admins, daily = store.settings(db, scope)
     manager = root or (admin and admins)
+    if cmd == "补歌阈值":
+        if not manager:
+            return "你没有本群歌单管理权限"
+        if arg == "默认":
+            store.set_threshold(db, scope, None)
+        elif arg:
+            if not re.fullmatch(r"[0-9]{1,9}", arg):
+                return "用法：补歌阈值 首数（0 关闭）或「补歌阈值 默认」"
+            store.set_threshold(db, scope, int(arg))
+        threshold = store.get_threshold(db, scope)
+        return f"补歌阈值 · {threshold} 首" if threshold else "补歌阈值 · 已关闭"
     if cmd in SETTINGS:
         if cmd == "歌单管理权限" and not root:
             return "仅超级用户能调整管理权限"

@@ -21,7 +21,7 @@ pytestmark = pytest.mark.asyncio
 @pytest.fixture(autouse=True)
 def init(tmp_path, monkeypatch):
     monkeypatch.setattr(plugin, "config", plugin.Config(what2listen_path=tmp_path))
-    monkeypatch.setattr(plugin, "store", Store(tmp_path / "test.db"))
+    monkeypatch.setattr(plugin, "store", Store(tmp_path / "test.db", threshold=0))
     monkeypatch.setattr(plugin, "pending", {})
     monkeypatch.setattr(
         plugin,
@@ -350,3 +350,97 @@ async def test_storage_paths(tmp_path, monkeypatch):
         plugin.database_path(plugin.Config(what2listen_path=tmp_path))
         == tmp_path / "playlist.db"
     )
+
+
+async def test_threshold_access(ask, monkeypatch):
+    cfg = plugin.Config()
+    assert cfg.what2listen_threshold == 20
+    with pytest.raises(ValueError):
+        plugin.Config(what2listen_threshold=-1)
+    monkeypatch.setattr(plugin, "store", Store(plugin.store.path, threshold=12))
+    assert "没有" in await ask("/补歌阈值 20")
+    assert "12 首" in await ask("/补歌阈值", role="admin")
+    assert "30 首" in await ask("/补歌阈值 30", role="owner")
+    assert "用法" in await ask("/补歌阈值 -1", role="owner")
+    assert "12 首" in await ask("/补歌阈值", role="admin", group=11)
+    assert plugin.store.run(plugin.store.get_threshold, "1000:10") == 12
+    monkeypatch.setattr(plugin, "store", Store(plugin.store.path))
+    assert "30 首" in await ask("/补歌阈值", role="admin")
+    await ask("/歌单管理权限 关闭", user=42)
+    assert "没有" in await ask("/补歌阈值 0", role="owner")
+    assert "20 首" in await ask("/补歌阈值 默认", user=42)
+    assert "已关闭" in await ask("/补歌阈值 0", user=42)
+    assert "为空" in await ask("/现在听啥")
+
+
+@pytest.mark.parametrize("count", [0, 1, 5, 10, 19, 20, 21])
+async def test_exact_discovery_ratio(count):
+    from unittest.mock import patch
+
+    from nonebot_plugin_what2listen.discovery import DISCOVERY
+
+    store = Store(plugin.store.path)
+    scope = "1:2"
+    other = Song("其他群", "不要抽到")
+    store.run(store.add, "1:3", "7", other)
+    for i in range(count):
+        store.run(store.add, scope, "7", Song(str(i), "群友"))
+    with patch("random.randrange", side_effect=range(20)) as draw:
+        results = [store.run(store.pick, scope) for _ in range(20)]
+    assert all(call.args == (20,) for call in draw.call_args_list)
+    assert sum(song in DISCOVERY for song in results) == max(0, 20 - count)
+    assert other not in results
+    assert all(song in DISCOVERY or song.artist == "群友" for song in results)
+
+
+async def test_discovery_duplicates(monkeypatch):
+    import importlib
+
+    module = importlib.import_module("nonebot_plugin_what2listen.store")
+    a, b, c = module.DISCOVERY[:3]
+    assert len({song.sid for song in module.DISCOVERY}) == len(module.DISCOVERY)
+    monkeypatch.setattr(module, "DISCOVERY", (a, b, c))
+    monkeypatch.setattr(module.random, "randrange", lambda _: 19)
+    store = Store(plugin.store.path)
+    store.run(store.add, "1:2", "7", Song("同编号", "甲", a.source, a.sid))
+    store.run(store.add, "1:2", "7", Song(b.name, b.artist))
+    assert store.run(store.pick, "1:2") == c
+    store.run(store.add, "1:2", "7", c)
+    assert store.run(store.pick, "1:2").name in {"同编号", b.name, c.name}
+
+
+async def test_empty_daily_and_no_pollution(ask, bot, monkeypatch):
+    monkeypatch.setattr(plugin, "store", Store(plugin.store.path))
+    monkeypatch.setattr(plugin, "get_bots", lambda: {"999": bot})
+    assert "CQ:music" in await ask("/现在听啥")
+    await ask("/每日推荐 开启", role="owner")
+    bot.call_api.reset_mock()
+    now = datetime(2026, 1, 1, 20)
+    await plugin.push_daily(now)
+    await plugin.push_daily(now)
+    bot.call_api.assert_awaited_once()
+    assert bot.call_api.call_args.kwargs["message"].type == "music"
+    assert "为空" in await ask("/本群歌单")
+    assert "为空" in await ask("/导出歌单")
+    assert "还没有" in await ask("/我的推荐")
+    assert "还没有" in await ask("/推荐榜")
+    await ask("/歌单设置 关闭", role="owner")
+    assert "已关闭" in await ask("/现在听啥")
+
+
+async def test_upgrade_existing_database():
+    import sqlite3
+    from contextlib import closing
+
+    store = Store(plugin.store.path)
+    scope = "1:2"
+    song = Song("保留歌曲", "群友")
+    store.run(store.add, scope, "7", song)
+    store.run(store.configure, scope, "admins", False)
+    with closing(sqlite3.connect(store.path)) as db:
+        db.execute("DROP TABLE thresholds")
+    assert store.run(store.get_threshold, scope) == 20
+    assert not store.run(store.settings, scope)[1]
+    assert store.run(store.ranking, scope) == [("7", 1)]
+    store.run(store.set_threshold, scope, 0)
+    assert store.run(store.pick, scope) == song
