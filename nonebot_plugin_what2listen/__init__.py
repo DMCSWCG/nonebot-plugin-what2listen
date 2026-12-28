@@ -9,6 +9,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Annotated
 
+import httpx
 from nonebot import get_bots, get_driver, get_plugin_config, logger, on_command
 from nonebot.adapters.onebot.v11 import (
     GROUP,
@@ -17,12 +18,14 @@ from nonebot.adapters.onebot.v11 import (
     Message,
     MessageSegment,
 )
-from nonebot.exception import AdapterException
-from nonebot.params import Command, CommandArg
+from nonebot.exception import ActionFailed, AdapterException
+from nonebot.params import Command, CommandArg, CommandStart
 from nonebot.permission import SUPERUSER
 from nonebot.plugin import PluginMetadata
 from pydantic import BaseModel, Field
 
+from .display import SongList, render
+from .share import share_card
 from .songs import Song, search
 from .store import Store
 
@@ -32,6 +35,10 @@ class Config(BaseModel):
     what2listen_enabled: bool = True
     what2listen_allow_group_admin: bool = True
     what2listen_online: bool = True
+    what2listen_image: bool = True
+    what2listen_font: Path | None = None
+    what2listen_music_card: bool = True
+    what2listen_snowluma_share: bool = False
     what2listen_daily_hour: int = Field(20, ge=0, le=23)
 
 
@@ -46,7 +53,7 @@ HELP = """今天听什么 🎧
 
 __plugin_meta__ = PluginMetadata(
     name="今天听什么",
-    description="群友共建歌单，支持 QQ 音乐和网易云音乐搜索、手动录入、随机推荐和每日推送。",
+    description="群友共建图片歌单，支持 QQ 音乐和网易云音乐搜索、分享卡片、随机推荐和每日推送。",
     usage=HELP,
     type="application",
     homepage="https://github.com/DMCSWCG/nonebot-plugin-what2listen",
@@ -121,9 +128,7 @@ def change(db, cmd, arg, scope, user, root, admin):
     if cmd in PICK:
         song = store.pick(db, scope)
         return (
-            song.recommendation()
-            if song
-            else "本群歌单为空，先用「添加歌曲 歌名 | 歌手」加入第一首吧"
+            song if song else "本群歌单为空，先用「添加歌曲 歌名 | 歌手」加入第一首吧"
         )
     if cmd in PAGES:
         if arg and not re.fullmatch(r"[1-9][0-9]{0,7}", arg):
@@ -214,23 +219,59 @@ async def respond(bot, event, cmd, arg):
     if not songs:
         return "暂时没有搜索结果，可以用「添加歌曲 歌名 | 歌手」手动添加"
     pending[key] = (monotonic() + 90, songs)
-    choices = "\n".join(f"{i}. {s.text}" for i, s in enumerate(songs, 1))
-    return f"{choices}\n90 秒内发送「选歌 序号」加入本群歌单，或发送「选歌 取消」"
+    return SongList("搜索结果", list(enumerate(songs, 1)), len(songs), choices=True)
+
+
+async def deliver(send, reply, prefix=""):
+    """Send media separately. A timeout may mean it was sent, so never retry it."""
+    media = None
+    if isinstance(reply, SongList):
+        if config.what2listen_image:
+            try:
+                raw = await asyncio.to_thread(
+                    render, reply, prefix, config.what2listen_font
+                )
+                media = MessageSegment.image(raw)
+            except (OSError, ValueError, RuntimeError, TypeError) as exc:
+                logger.warning(f"歌单绘图失败，改用文字（{type(exc).__name__}）")
+        text = reply.plain(prefix)
+    elif isinstance(reply, Song):
+        if config.what2listen_music_card and reply.source in {"qq", "163"}:
+            if config.what2listen_snowluma_share:
+                try:
+                    media = MessageSegment.json(await share_card(reply))
+                except (httpx.HTTPError, ValueError, RecursionError) as exc:
+                    logger.warning(
+                        f"分享卡片生成失败，改发歌曲链接（{type(exc).__name__}）"
+                    )
+            else:
+                media = MessageSegment.music(type_=reply.source, id_=int(reply.sid))
+        text = reply.recommendation()
+    else:
+        text = reply
+    if media is not None:
+        try:
+            await send(media)
+            return
+        except ActionFailed:
+            logger.warning(f"OneBot 拒绝发送 {media.type}，改用文字")
+    await send(MessageSegment.text(text))
 
 
 @matcher.handle()
 async def handle(
     bot: Bot,
     event: GroupMessageEvent,
+    prefix: Annotated[str, CommandStart()],
     cmd: Annotated[tuple[str, ...], Command()],
     arg: Annotated[Message, CommandArg()],
 ):
     try:
         reply = await respond(bot, event, cmd[-1], arg.extract_plain_text().strip())
-    except (OSError, sqlite3.Error):
-        logger.exception("读写歌单失败")
+    except (OSError, sqlite3.Error) as exc:
+        logger.warning(f"读写歌单失败（{type(exc).__name__}）")
         reply = "歌单暂时不可用，请联系机器人维护者检查数据目录"
-    await matcher.finish(MessageSegment.text(reply))
+    await deliver(matcher.send, reply, prefix)
 
 
 async def push_daily(now):
@@ -244,19 +285,21 @@ async def push_daily(now):
         )
         for group, song in ready:
             try:
-                await bot.send_group_msg(
-                    group_id=group, message=MessageSegment.text(song.recommendation())
-                )
-            except (AdapterException, OSError, asyncio.TimeoutError):
-                logger.exception("发送每日推荐失败")
+
+                async def send(segment, bot=bot, group=group):
+                    await bot.send_group_msg(group_id=group, message=segment)
+
+                await deliver(send, song)
+            except (AdapterException, OSError, asyncio.TimeoutError) as exc:
+                logger.warning(f"发送每日推荐失败（{type(exc).__name__}）")
 
 
 async def ticker():
     while True:
         try:
             await push_daily(datetime.now(timezone(timedelta(hours=8))))
-        except (OSError, sqlite3.Error, ValueError):
-            logger.exception("检查每日推荐失败")
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            logger.warning(f"检查每日推荐失败（{type(exc).__name__}）")
         await asyncio.sleep(60)
 
 

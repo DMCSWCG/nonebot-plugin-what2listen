@@ -1,11 +1,15 @@
 import asyncio
+import base64
 import json
 from datetime import datetime
+from io import BytesIO
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from nonebot.adapters.onebot.v11 import MessageSegment
+from nonebot.adapters.onebot.v11.exception import ActionFailed
+from PIL import Image, ImageFont
 
 import nonebot_plugin_what2listen as plugin
 from nonebot_plugin_what2listen.songs import Song, search
@@ -54,6 +58,7 @@ async def test_manual(ask):
     assert "已添加" in await ask("/添加歌曲 A | 甲")
     assert "已在" in await ask("/添加歌曲 a | 甲")
     assert "A · 甲" in await ask("/现在听什么")
+    plugin.config.what2listen_image = False
     assert "A · 甲" in await ask("/听什么歌单")
     assert "A | 甲" in await ask("/导出歌单")
     assert "还没有" in await ask("/我的推荐", user=2)
@@ -92,13 +97,14 @@ async def test_delete(ask):
 
 
 async def test_candidates(ask):
+    plugin.config.what2listen_image = False
     assert "90 秒" in await ask("/添加歌曲 示例")
     assert "过期" in await ask("/选歌 1", user=2)
     assert "过期" in await ask("/选歌 1", group=20)
     assert "列表" in await ask("/选歌 0")
     assert "列表" in await ask("/选歌 3")
     assert "已添加" in await ask("/选歌 1")
-    assert "y.qq.com/n/ryqq/songDetail/AB1" in await ask("/今天听什么")
+    assert "[CQ:music,type=qq,id=11]" == await ask("/今天听什么")
     await ask("/添加歌曲 示例")
     assert "已添加" in await ask("/选歌 2")
     assert "music.163.com/song?id=11" in await ask("/导出歌单")
@@ -154,6 +160,7 @@ async def test_legacy(ask, tmp_path):
     path.write_text(json.dumps({"data": [row]}))
     assert "导入 1" in await ask("/导入旧歌单", user=42)
     assert "跳过重复 1" in await ask("/导入旧歌单", user=42)
+    plugin.config.what2listen_music_card = False
     assert "songid=22" in await ask("/今天听什么")
 
 
@@ -196,3 +203,133 @@ async def test_ignore_and_text_only(dispatch, bot):
     await dispatch(msg)
     await dispatch("/今天听什么")
     assert all(seg.type == "text" for seg in bot.call_api.call_args.kwargs["message"])
+
+
+async def test_image_lists(ask, bot, monkeypatch):
+    from nonebot_plugin_what2listen import display
+
+    # CI runners may have no system CJK fonts.
+    try:
+        display.font_path(None)
+    except OSError:
+        monkeypatch.setattr(display, "font_path", lambda _: "fixture")
+        default = ImageFont.load_default()
+        monkeypatch.setattr(ImageFont, "truetype", lambda *args, **kw: default)
+    for cmd in ("/添加歌曲 示例", "/本群歌单", "/我的推荐"):
+        await ask(cmd)
+        (segment,) = bot.call_api.call_args.kwargs["message"]
+        assert segment.type == "image"
+        png = base64.b64decode(segment.data["file"].removeprefix("base64://"))
+        with Image.open(BytesIO(png)) as im:
+            assert im.format == "PNG" and im.width == 960
+            im.verify()
+        if cmd.startswith("/添加"):
+            await ask("/选歌 2")
+    assert await ask("/今天听什么") == "[CQ:music,type=163,id=11]"
+    assert "示例 | 歌手" in await ask("/导出歌单")
+
+
+async def test_media_fallback(ask, bot, tmp_path):
+    plugin.config.what2listen_font = tmp_path / "missing.ttf"
+    assert "/选歌 取消" in await ask("/添加歌曲 示例")
+    await ask("/选歌 1")
+    bot.call_api.side_effect = [ActionFailed(retcode=100), {"message_id": 1}]
+    assert "y.qq.com/n/ryqq/songDetail/AB1" in await ask("/今天听什么")
+    assert bot.call_api.await_count == 2
+    send = AsyncMock(side_effect=asyncio.TimeoutError)
+    with pytest.raises(asyncio.TimeoutError):
+        await plugin.deliver(send, Song("示例", "歌手", "163", "12"))
+    send.assert_awaited_once()
+
+
+async def test_daily_card(ask, bot, monkeypatch):
+    monkeypatch.setattr(plugin, "get_bots", lambda: {"999": bot})
+    await ask("/添加歌曲 示例")
+    await ask("/选歌 2")
+    await ask("/每日推荐 开启", role="owner")
+    bot.call_api.reset_mock()
+    await plugin.push_daily(datetime(2026, 1, 1, 20))
+    bot.call_api.assert_awaited_once()
+    assert bot.call_api.call_args.kwargs["message"] == MessageSegment.music("163", 11)
+
+
+async def test_image_rejected(ask, bot, monkeypatch):
+    monkeypatch.setattr(plugin, "render", lambda *args: b"png")
+    bot.call_api.side_effect = [ActionFailed(retcode=100), {"message_id": 2}]
+    assert "/选歌 序号" in await ask("/添加歌曲 示例")
+    assert bot.call_api.await_count == 2
+    (segment,) = bot.call_api.call_args_list[0].kwargs["message"]
+    assert segment.type == "image"
+
+
+@pytest.mark.parametrize("source", ["qq", "163"])
+async def test_snowluma_card(source, monkeypatch):
+    song = Song("示例", "歌手", source, "123")
+    plugin.config.what2listen_snowluma_share = True
+    response = {
+        "app": "com.tencent.tuwen.lua",
+        "view": "news",
+        "config": {"token": "fixture"},
+        "meta": {
+            "news": {"title": song.name, "desc": song.artist, "jumpUrl": song.link}
+        },
+    }
+    post = AsyncMock(
+        return_value=httpx.Response(
+            200,
+            json=response,
+            request=httpx.Request("POST", "https://example.invalid/"),
+        )
+    )
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    send = AsyncMock()
+    await plugin.deliver(send, song)
+    assert post.call_args.kwargs["json"] == {
+        "type": source,
+        "title": song.name,
+        "singer": song.artist,
+        "url": song.link,
+        "image": "",
+        "audio": "",
+    }
+    assert json.loads(send.call_args.args[0].data["data"]) == response
+    post.reset_mock()
+    plugin.config.what2listen_music_card = False
+    await plugin.deliver(send, song)
+    post.assert_not_awaited()
+    assert send.call_args.args[0].type == "text"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "关闭id解析功能",
+        "[]",
+        json.dumps(
+            {
+                "app": "com.tencent.tuwen.lua",
+                "view": "news",
+                "config": {"token": "fixture"},
+                "meta": {
+                    "news": {
+                        "title": "A",
+                        "desc": "B",
+                        "jumpUrl": "https://example.invalid/",
+                    }
+                },
+            }
+        ),
+    ],
+)
+async def test_invalid_share_falls_back(content, monkeypatch):
+    plugin.config.what2listen_snowluma_share = True
+    song = Song("A", "B", "qq", "11")
+    post = AsyncMock(
+        return_value=httpx.Response(
+            200, text=content, request=httpx.Request("POST", "https://example.invalid/")
+        )
+    )
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    send = AsyncMock()
+    await plugin.deliver(send, song)
+    send.assert_awaited_once_with(MessageSegment.text(song.recommendation()))

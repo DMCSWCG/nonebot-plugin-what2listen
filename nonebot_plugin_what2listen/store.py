@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from .display import SongList
 from .songs import Song
 
 SCHEMA = """
@@ -108,14 +109,13 @@ class Store:
             (*params, (page - 1) * 8),
         )
         title = "我的推荐" if user else "本群歌单"
+        songs = [(number, Song(*row)) for number, *row in rows]
+        if not export:
+            return SongList(title, songs, total, page, pages)
         lines = [f"{title} · {total} 首 · {page}/{pages}"]
-        for number, *row in rows:
-            song = Song(*row)
-            lines.append(
-                f"{song.name} | {song.artist} {song.link}".rstrip()
-                if export
-                else f"#{number} {song.text}"
-            )
+        lines.extend(
+            f"{song.name} | {song.artist} {song.link}".rstrip() for _, song in songs
+        )
         return "\n".join(lines)
 
     @staticmethod

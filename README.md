@@ -10,7 +10,7 @@
   <a href="https://pypi.org/project/nonebot-plugin-what2listen/"><img src="https://img.shields.io/pypi/v/nonebot-plugin-what2listen" alt="PyPI"></a>
 </p>
 
-群友每人推荐一首歌，攒成一张本群歌单。想换换口味时，发一句 `/今天听什么`，机器人就会随机挑一首，附上歌名、歌手和可用的平台链接。
+群友每人推荐一首歌，攒成一张本群歌单。想换换口味时，发一句 `/今天听什么`，机器人就会随机挑一首，优先用 QQ 原生音乐卡片分享平台歌曲。手动添加的歌曲以文字推荐。
 
 ## 快速体验
 
@@ -22,7 +22,7 @@
           夜航 · 海边乐队 [手动]
 ```
 
-也可以发 `/添加歌曲 夜航` 搜索 QQ 音乐和网易云音乐。收到候选列表后，90 秒内发送 `/选歌 1` 确认。搜索序号只对当前群的发起人有效，取消请发 `/选歌 取消`。
+也可以发 `/添加歌曲 夜航` 搜索 QQ 音乐和网易云音乐。收到候选图片后，90 秒内发送 `/选歌 1` 确认。搜索序号只对当前群的发起人有效，取消请发 `/选歌 取消`。
 
 ## 安装
 
@@ -40,7 +40,7 @@ nb plugin install nonebot-plugin-what2listen
 
 | 指令 | 用途 |
 | --- | --- |
-| `/今天听什么` | 从本群随机挑一首，也支持原来的 `/现在听什么` |
+| `/今天听什么` | 从本群随机挑一首，也支持 `/现在听什么`、`/现在听啥` 和 `/今天听啥` |
 | `/添加歌曲 歌名` | 两个平台各返回至多 3 首候选，使用 `/选歌 序号` 确认 |
 | `/添加歌曲 歌名 \| 歌手` | 手动添加，无需联网 |
 | `/本群歌单 2` | 查看第 2 页，每页 8 首，兼容 `/听什么歌单` |
@@ -73,11 +73,18 @@ WHAT2LISTEN_PATH=./data/what2listen
 WHAT2LISTEN_ENABLED=true
 WHAT2LISTEN_ALLOW_GROUP_ADMIN=true
 WHAT2LISTEN_ONLINE=true
+WHAT2LISTEN_IMAGE=true
+WHAT2LISTEN_MUSIC_CARD=true
+WHAT2LISTEN_SNOWLUMA_SHARE=false
+# WHAT2LISTEN_FONT=/path/to/chinese-font.ttf
 WHAT2LISTEN_DAILY_HOUR=20
 ```
 
+- 默认把搜索结果、本群歌单和我的推荐绘制成 PNG。可用 `WHAT2LISTEN_FONT` 指定中文字体。找不到字体、绘图失败或关闭 `WHAT2LISTEN_IMAGE` 时发送文字。导出歌单一直使用文字。
+- 随机推荐和每日推荐通过 OneBot V11 的 `music` 消息段发送。协议端可能调用第三方签名服务，提交平台和歌曲编号。设置 `WHAT2LISTEN_MUSIC_CARD=false` 可改发文字链接。图片或卡片被协议端明确拒绝时回退到文字，超时不重复发送。
 - `WHAT2LISTEN_DAILY_HOUR` 取 0 至 23。设定时间后仍需在目标群开启每日推荐。
 - `WHAT2LISTEN_ONLINE=false` 可关闭在线搜歌。开启时只向音乐平台提交搜索关键词和查询参数。查看推荐榜时通过 OneBot 查询群名片。
+- **SnowLuma 用户**如果遇到“发送者版本过低”或歌曲编号无法解析，可开启 `WHAT2LISTEN_SNOWLUMA_SHARE=true`。此时插件会向 SnowLuma 默认使用的第三方卡片服务 `ss.xingzhige.com` 提交平台名、歌名、歌手及平台链接，生成可点击的歌曲分享卡片，点击后跳转到音乐平台。群内没有播放按钮。服务超时、返回内容无效或链接不一致时改发文字链接。此选项默认关闭，关闭 `WHAT2LISTEN_MUSIC_CARD` 后也不会请求卡片服务。
 - 数据目录中的 `playlist.db` 保存机器人、群和添加者标识及歌曲信息。请勿将该目录上传到公开仓库。
 - 迁移 HyperBot 时，将旧版 `what2listen/music.json` 复制到数据目录，在目标群执行 `/导入旧歌单`。旧版共用一张歌单，导入前请核对内容。重复执行会跳过已存在的歌曲，旧歌不计入个人排行。插件不会修改原文件。
 
@@ -89,6 +96,7 @@ WHAT2LISTEN_DAILY_HOUR=20
 | NoneBot2 | `>=2.5,<3`，Python 3.10 使用 2.5.x |
 | nonebot-adapter-onebot | `>=2.4.6,<3`，仅 OneBot V11 |
 | Pydantic | `>=2,<3` |
+| Pillow | `>=10` |
 | HTTPX | `>=0.27,<1` |
 
 本地测试使用模拟 OneBot 消息和临时数据库，无需登录 QQ。
